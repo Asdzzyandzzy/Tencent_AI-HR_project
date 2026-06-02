@@ -12,7 +12,7 @@ import { adaptGrowthPathForProfile } from "./ai-engine";
 
 const API_BASE_URL = "https://tokenhub.tencentmaas.com/v1/chat/completions";
 const MODEL = process.env.NEXT_PUBLIC_AI_MODEL || "hy3-preview";
-const AI_TIMEOUT_MS = 8000;
+const AI_TIMEOUT_MS = 60000;
 
 function isMockMode(): boolean {
   if (typeof window === "undefined") return true;

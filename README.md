@@ -29,7 +29,7 @@ AI 生成入口集中在 `lib/api-client.ts`：
 - `generateGrowthPath(profile)` 根据新人画像生成成长路径。
 - 默认可使用 Mock 数据，保证无网络、无 API Key、无云数据库时仍能演示。
 - 配置 `NEXT_PUBLIC_USE_MOCK=false` 且提供 TokenHub API Key 后，系统会尝试调用真实 AI。
-- AI 请求设置 8 秒超时。
+- AI 请求设置 60 秒超时。
 - 支持解析直接 JSON、Markdown 代码块包裹 JSON、前后带解释文字的 JSON。
 - AI 请求失败、超时、返回空内容或 JSON 不合法时，会回退岗位差异化 Mock 路径，不会白屏。
 
