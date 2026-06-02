@@ -2,29 +2,43 @@
 
 腾讯 AI-HR Demo 课题项目：面向游戏行业新人的 90 天成长路径设计工具。
 
-这个项目把新人入职后的学习、实践、导师反馈和 HR 观察放在同一个流程里。新人先填写岗位方向、AI 基础、当前困惑和 90 天目标，系统会生成一条 30-60-90 天的成长路径；导师和 HR 可以从不同视角查看进度、风险和反馈记录。
+Growth Quest 将新人画像、30-60-90 天成长路径、成长地图、导师反馈、成长档案和 HR 组织看板串成一个可演示闭环。项目默认支持离线 Demo 数据，也保留 TokenHub AI 生成与 CloudBase 数据持久化能力。
 
-## 项目背景
+## 在线体验
 
-AI Native 组织里的新人培养，难点不只是“会不会用 AI 工具”，而是能不能把 AI 放进真实业务里，完成可检查、可复盘的产出。
+- 部署地址：[https://tencent-ai-hr-project-d0f38a5b27-1438457315.tcloudbaseapp.com/](https://tencent-ai-hr-project-d0f38a5b27-1438457315.tcloudbaseapp.com/)
+- 推荐评审路径：首页点击 `进入 3 分钟评审模式`，系统会自动写入完整 Demo 数据并跳转到成长路径页。
 
-Growth Quest 的设计思路是：
+> 当前使用 CloudBase 测试域名，首次访问可能出现腾讯云风险提示页，需要点击“确定访问”。
 
-- 30 天：建立业务认知、AI 工具链和基本协作习惯
-- 60 天：进入真实任务，练习人机协作和跨角色对齐
-- 90 天：独立交付一个可评估的 AI 协作项目，并留下复盘材料
+## 核心功能
 
-项目默认使用 Mock 数据，可以离线演示；也保留了真实 AI 接口和 CloudBase 数据持久化的接入位置。
+- 新人画像：填写岗位方向、当前阶段、AI 基础、当前困惑、目标能力和 90 天目标。
+- 成长路径：生成 30-60-90 天阶段计划，包含目标、任务、AI 工具链、交付物、导师检查点和评价标准。
+- 3 分钟评审模式：一键注入完整 Demo 数据，评委无需登录、无需等待 AI，即可体验主流程。
+- 成长地图：维护个人任务进度、阶段状态和可交付物。
+- 成长档案：沉淀新人画像、成长路径、导师反馈、风险变化和阶段轨迹。
+- 导师看板：查看新人进度、风险、建议提问和可复制反馈模板。
+- HR 看板：查看组织级新人总数、平均完成率、高风险人数、岗位分布和培训建议。
+- 方案说明：展示问题诊断、方案设计、AI 工具选型、关键配置、迭代记录和效果评估。
 
-## 主要功能
+## AI 与兜底策略
 
-- 新人画像：姓名、岗位方向、当前阶段、AI 基础、主要困惑、目标能力和 90 天目标
-- 成长路径：按岗位生成 30-60-90 天任务、交付物、导师检查点和评价标准
-- 成长档案：沉淀新人画像、最近计划、风险等级、导师反馈和成长轨迹
-- 导师工作台：查看新人进度、风险、关注点，并保存结构化反馈
-- HR 工作台：查看组织层面的新人数量、平均完成率、高风险人数、岗位分布和改进建议
-- 风险预警：根据 AI 基础、目标能力数量、困惑类型、完成率和反馈记录估算风险
-- Mock-first：默认不依赖真实模型，便于评审、演示和静态部署
+AI 生成入口集中在 `lib/api-client.ts`：
+
+- `generateGrowthPath(profile)` 根据新人画像生成成长路径。
+- 默认可使用 Mock 数据，保证无网络、无 API Key、无云数据库时仍能演示。
+- 配置 `NEXT_PUBLIC_USE_MOCK=false` 且提供 TokenHub API Key 后，系统会尝试调用真实 AI。
+- AI 请求设置 8 秒超时。
+- 支持解析直接 JSON、Markdown 代码块包裹 JSON、前后带解释文字的 JSON。
+- AI 请求失败、超时、返回空内容或 JSON 不合法时，会回退岗位差异化 Mock 路径，不会白屏。
+
+成长路径页现在是缓存优先：
+
+- 返回 `/growth-path` 时会优先读取已有 `growthPath`。
+- 已有路径属于当前新人时直接展示，不会重新调用 AI。
+- 只有首次没有路径，或用户主动点击 `重新生成`，才会再次生成。
+- 因此离开成长路径再回来不会重复创建新人，也不会浪费 AI 算力。
 
 ## 技术栈
 
@@ -44,9 +58,13 @@ npm install
 npm run dev
 ```
 
-访问 `http://localhost:3000`。
+访问：
 
-如果在 Windows PowerShell 遇到 `npm.ps1` 执行策略限制，可以用：
+```text
+http://localhost:3000
+```
+
+Windows PowerShell 如果遇到执行策略限制，可以使用：
 
 ```bash
 cmd /c npm run dev
@@ -67,51 +85,62 @@ NEXT_PUBLIC_CLOUDBASE_ENV_ID=
 
 说明：
 
-- `NEXT_PUBLIC_USE_MOCK=true` 时使用内置 Mock 数据，不调用真实模型。
 - `.env.local` 已被 `.gitignore` 排除，不要提交真实 API Key。
-- 当 `NEXT_PUBLIC_USE_MOCK=false` 且 API Key 配置完整时，系统会尝试调用真实接口。
-- AI 调用失败、返回为空或解析失败时，会回退到 Mock 路径，保证演示不中断。
+- `NEXT_PUBLIC_USE_MOCK=true` 时使用内置 Demo 数据，不调用真实模型。
+- `NEXT_PUBLIC_USE_MOCK=false` 且 API Key 配置完整时，会尝试调用真实 AI。
+- CloudBase 不可用时会自动回退浏览器本地存储。
 
 ## 数据存储
 
-当前提供了 CloudBase 和浏览器本地存储两套路径。环境未配置、登录失败、集合权限不足或网络异常时，会自动回退到 `localStorage`。
-
-本地存储键：
+浏览器本地存储：
 
 - `growthQuest.profile`
-- `growthQuest.latestPlan`
+- `growthQuest.profilesList`
+- `growthQuest.plansList`
+- `growthQuest.growthMaps`
 - `growthQuest.mentorFeedbacks`
 
 CloudBase 集合：
 
 - `user_profiles`
 - `growth_plans`
+- `growth_maps`
 - `mentor_feedbacks`
 
 ## 构建与部署
+
+项目使用静态导出：
 
 ```bash
 npm run build
 ```
 
-项目配置了静态导出，构建产物会生成在 `out/`。部署到 CloudBase 静态托管的示例：
+构建产物位于 `out/`。
+
+部署到 CloudBase 静态托管：
 
 ```bash
-npm install -g @cloudbase/cli
-tcb hosting deploy out -e <CloudBase 环境 ID>
+npx tcb hosting deploy out -e tencent-ai-hr-project-d0f38a5b27
 ```
+
+本次部署验证：
+
+- `npm run build` 通过。
+- CloudBase hosting 在线。
+- `51` 个文件上传成功，失败 `0` 个。
+- 线上已验证首页、3 分钟评审模式、成长路径、成长地图、成长档案、导师看板、HR 看板和方案说明。
 
 ## 目录结构
 
 ```text
 app/          页面路由
 components/   通用组件和 UI 基础组件
-lib/          数据类型、Mock 数据、AI 生成逻辑、风险计算和存储封装
+lib/          类型、Mock 数据、AI 生成、风险计算、存储封装和评审 Demo 数据
 ```
 
-## 安全说明
+## 提交安全说明
 
-- 代码里不包含真实 API Key。
-- Mock 模式默认开启，适合答辩、演示和离线部署。
-- 数据库不可用时会回退到浏览器本地存储。
-- AI 相关输出主要用于辅助方案生成，关键业务判断仍需要人工复核。
+- 不提交真实 API Key。
+- `CLOUDBASE_DEPLOY_SKILL.md` 中的 API Key 已使用占位符。
+- Mock-first 保证评审和演示稳定。
+- AI 输出用于辅助生成方案，关键业务判断仍应由导师、HR 或业务负责人复核。

@@ -1,7 +1,8 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -20,8 +21,22 @@ import {
   Shield,
   Archive,
 } from "lucide-react";
+import { seedReviewDemoData } from "@/lib/review-demo";
 
 export default function HomePage() {
+  const router = useRouter();
+  const [seedingDemo, setSeedingDemo] = useState(false);
+
+  async function enterReviewMode() {
+    setSeedingDemo(true);
+    try {
+      await seedReviewDemoData();
+      router.push("/growth-path");
+    } finally {
+      setSeedingDemo(false);
+    }
+  }
+
   return (
     <div className="flex flex-col">
       {/* Hero Section */}
@@ -64,6 +79,10 @@ export default function HomePage() {
                   <ArrowRight className="h-5 w-5 ml-2 group-hover:translate-x-1 transition-transform" />
                 </Button>
               </Link>
+              <Button size="xl" variant="outline" onClick={enterReviewMode} disabled={seedingDemo}>
+                <Sparkles className="h-5 w-5 mr-2" />
+                {seedingDemo ? "正在准备评审数据..." : "进入 3 分钟评审模式"}
+              </Button>
               <Link href="/solution">
                 <Button size="xl" variant="outline">
                   了解更多

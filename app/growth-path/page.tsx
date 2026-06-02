@@ -32,7 +32,7 @@ import { roleLabels, stageLabels, aiLevelLabels, capabilityLabels, confusionLabe
 import { generateGrowthPath } from "@/lib/api-client";
 import { generateMarkdown, copyToClipboard, downloadAsFile } from "@/lib/utils";
 import { assessGrowthRisk, buildAbilityScores } from "@/lib/risk";
-import { saveGrowthPlan, saveProfile, getCurrentStorageMode } from "@/lib/storage";
+import { saveGrowthPlan, saveProfile, getCurrentStorageMode, loadProfile, loadGrowthPlan } from "@/lib/storage";
 import { AbilityRadarChart } from "@/components/growth-chart";
 import { analyzeProfile, buildGrowthGamification } from "@/lib/ai-engine";
 
@@ -45,14 +45,22 @@ export default function GrowthPathPage() {
   const [error, setError] = useState<string | null>(null);
   const [storageMode, setStorageMode] = useState<string>("local");
 
-  // Load profile from sessionStorage
+  // Load profile and reuse an existing path before deciding to call AI.
   useEffect(() => {
     const stored = sessionStorage.getItem("newcomerProfile");
     const storedMock = sessionStorage.getItem("useMock");
-    if (stored) {
-      const p = JSON.parse(stored) as NewcomerProfile;
-      setProfile(p);
-      setIsMock(storedMock === "true");
+    const storedPath = sessionStorage.getItem("growthPath");
+    const p = stored ? (JSON.parse(stored) as NewcomerProfile) : loadProfile();
+    if (!p) return;
+
+    setProfile(p);
+    setIsMock(storedMock ? storedMock === "true" : process.env.NEXT_PUBLIC_USE_MOCK !== "false");
+
+    const parsedPath = storedPath ? (JSON.parse(storedPath) as GrowthPath) : loadGrowthPlan();
+    if (parsedPath?.profile?.name === p.name) {
+      setGrowthPath(parsedPath);
+      sessionStorage.setItem("growthPath", JSON.stringify(parsedPath));
+      setStorageMode(getCurrentStorageMode());
     }
   }, []);
 
@@ -103,6 +111,7 @@ export default function GrowthPathPage() {
 
   const handleRegenerate = () => {
     setGrowthPath(null);
+    sessionStorage.removeItem("growthPath");
     handleGenerate();
   };
 
