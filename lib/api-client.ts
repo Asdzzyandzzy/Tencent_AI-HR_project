@@ -1,4 +1,4 @@
-import type { GrowthPath, NewcomerProfile, StagePlan } from "./types";
+import type { GrowthPath, GrowthTask, NewcomerProfile, StagePlan } from "./types";
 import {
   aiLevelLabels,
   capabilityLabels,
@@ -13,6 +13,7 @@ import { adaptGrowthPathForProfile } from "./ai-engine";
 const API_BASE_URL = "https://tokenhub.tencentmaas.com/v1/chat/completions";
 const MODEL = process.env.NEXT_PUBLIC_AI_MODEL || "hy3-preview";
 const AI_TIMEOUT_MS = 60000;
+const AI_MAX_TOKENS = 8192;
 
 function isMockMode(): boolean {
   if (typeof window === "undefined") return true;
@@ -26,61 +27,285 @@ function getApiKey(): string {
 
 function buildSystemPrompt(): string {
   return [
-    "你是 AI Native 游戏组织的人才发展专家、AI 产品经理和 Prompt 工程专家。",
-    "请为腾讯游戏行业新人生成企业级 30-60-90 天成长副本 Growth Quest。",
-    "必须体现 AI Native 组织、人机协作、游戏行业岗位差异、导师带教、HR 可观察风险和可评估交付物。",
-    "阶段要求：30 天为新手村/认知建模期，60 天为协作副本/人机协同期，90 天为 Boss 战/独立产出期。",
-    "每个阶段必须包含 stage、title、subtitle、positioning、objective、learningContent、practiceTasks、tasks、aiTools、deliverables、evaluationCriteria、mentorCheckQuestions。",
-    "tasks 每项包含 id、title、description、type、duration、resources；aiTools 每项包含 name、description、useCase、difficulty；deliverables 每项包含 name、description、format。",
-    "内容必须贴合具体岗位，不要写成通用培训计划。不同 AI 基础要体现差异：零基础重工具补给，入门重真实协作，熟练重工作流/评测/模板沉淀。",
-    "只返回严格 JSON，不要 Markdown，不要代码块，不要解释文字。JSON 顶层结构必须是 { \"plan\": StagePlan[] }。",
+    "You are a senior talent development expert, AI product manager, and prompt engineer for a Tencent Games AI Native organization.",
+    "Generate an enterprise-grade 30-60-90 day onboarding growth quest for a newcomer in the game industry.",
+    "This must not be a generic training plan. It must be practical, judge-friendly, and useful for newcomer, mentor, and HR audiences.",
+    "All human-facing content values must be written in Simplified Chinese.",
+    "",
+    "The plan must reflect:",
+    "1. AI Native organization mindset: newcomers learn to co-create with AI, not just use AI tools.",
+    "2. Game industry context: tasks must fit real game design, AI product, frontend engineering, or game operations work.",
+    "3. 30-60-90 stages: day 30 = beginner village / cognition modeling, day 60 = collaboration dungeon / human-AI collaboration, day 90 = boss battle / independent delivery.",
+    "4. Human-AI collaboration: explain what AI does, what humans judge, and how AI outputs are verified.",
+    "5. Mentor coaching: every stage needs mentor check points and questions.",
+    "6. HR visibility: every stage needs observable risk signals and evaluation criteria.",
+    "7. Assessable deliverables: every stage needs concrete outputs, not only learning activities.",
+    "",
+    "Return strict JSON only. Do not return Markdown. Do not wrap JSON in a code block. Do not add explanatory text.",
+    'The top-level JSON shape must be exactly: { "plan": [StagePlan, StagePlan, StagePlan] }',
+    "",
+    "Each StagePlan must contain these camelCase fields:",
+    "stage: 30 | 60 | 90",
+    "title: string",
+    "subtitle: string",
+    "positioning: string",
+    "objective: string",
+    "learningContent: string[]",
+    "practiceTasks: string[]",
+    "tasks: { id, title, description, type, duration, resources }[]",
+    "aiTools: { name, description, useCase, difficulty }[]",
+    "deliverables: { name, description, format }[]",
+    "evaluationCriteria: string[]",
+    "mentorCheckQuestions: { id, category, question }[]",
+    "",
+    "Use exactly three stages: 30, 60, and 90. Each array should contain at least three items.",
+    "Allowed task.type values: learning, practice, checkpoint.",
+    "Allowed aiTools.difficulty values: basic, intermediate, advanced.",
   ].join("\n");
 }
 
 function buildUserMessage(profile: NewcomerProfile): string {
   return [
-    "新人画像：",
-    `姓名：${profile.name}`,
-    `岗位方向：${roleLabels[profile.roleDirection] || profile.roleDirection}`,
-    `当前身份：${stageLabels[profile.currentStage] || profile.currentStage}`,
-    `AI 基础：${aiLevelLabels[profile.aiLevel] || profile.aiLevel}`,
-    `当前最大困惑：${confusionLabels[profile.currentConfusion] || profile.currentConfusion}`,
-    `目标能力：${profile.targetCapabilities.map((c) => capabilityLabels[c] || c).join("、")}`,
-    `90 天目标：${profile.goalIn90Days}`,
+    "Create the growth quest from this newcomer profile.",
+    `Name: ${profile.name}`,
+    `Role direction: ${roleLabels[profile.roleDirection] || profile.roleDirection}`,
+    `Current stage: ${stageLabels[profile.currentStage] || profile.currentStage}`,
+    `AI skill level: ${aiLevelLabels[profile.aiLevel] || profile.aiLevel}`,
+    `Main confusion: ${confusionLabels[profile.currentConfusion] || profile.currentConfusion}`,
+    `Target capabilities: ${profile.targetCapabilities.map((cap) => capabilityLabels[cap] || cap).join(", ")}`,
+    `90-day goal: ${profile.goalIn90Days}`,
+    "Remember: all content values in the returned JSON must be Simplified Chinese.",
   ].join("\n");
 }
 
-function hasUsablePlan(value: unknown): value is { plan: StagePlan[] } {
-  return Boolean(
-    value &&
-      typeof value === "object" &&
-      Array.isArray((value as { plan?: unknown }).plan) &&
-      (value as { plan: unknown[] }).plan.length > 0
-  );
+function parseJsonCandidate(candidate: string): unknown | null {
+  const trimmed = candidate.trim().replace(/^\uFEFF/, "");
+  const variants = [trimmed, trimmed.replace(/,(\s*[}\]])/g, "$1")];
+
+  for (const variant of variants) {
+    try {
+      return JSON.parse(variant);
+    } catch {
+      // Try next variant.
+    }
+  }
+
+  return null;
+}
+
+function extractBalancedJsonObject(text: string): string | null {
+  const start = text.indexOf("{");
+  if (start < 0) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (char === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (char === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+    if (char === "{") depth += 1;
+    if (char === "}") depth -= 1;
+    if (depth === 0) return text.slice(start, index + 1);
+  }
+
+  return null;
+}
+
+function findPlanArray(value: unknown): unknown[] | null {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== "object") return null;
+
+  const record = value as Record<string, unknown>;
+  const directKeys = ["plan", "growthPath", "growth_path", "stages", "stagePlans", "stagesPlan"];
+  for (const key of directKeys) {
+    if (Array.isArray(record[key])) return record[key] as unknown[];
+  }
+
+  for (const nested of Object.values(record)) {
+    const found = findPlanArray(nested);
+    if (found) return found;
+  }
+
+  return null;
+}
+
+function asStringArray(value: unknown, fallback: string[]): string[] {
+  if (Array.isArray(value)) {
+    const items = value.map((item) => String(item || "").trim()).filter(Boolean);
+    if (items.length > 0) return items;
+  }
+  if (typeof value === "string" && value.trim()) return [value.trim()];
+  return fallback;
+}
+
+function normalizeTask(value: unknown, stage: 30 | 60 | 90, index: number): GrowthTask {
+  if (typeof value === "string" && value.trim()) {
+    return {
+      id: `ai-stage-${stage}-task-${index + 1}`,
+      title: value.trim(),
+      description: "Complete this task with clear human-AI role splitting, validation evidence, and retrospective notes.",
+      type: index === 0 ? "learning" : index >= 2 ? "checkpoint" : "practice",
+      duration: "3-5 days",
+      resources: [],
+    };
+  }
+
+  const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  const type =
+    record.type === "learning" || record.type === "practice" || record.type === "checkpoint"
+      ? record.type
+      : index === 0
+      ? "learning"
+      : index >= 2
+      ? "checkpoint"
+      : "practice";
+
+  return {
+    id: String(record.id || `ai-stage-${stage}-task-${index + 1}`),
+    title: String(record.title || record.name || `Stage ${stage} task ${index + 1}`),
+    description: String(record.description || record.detail || "Complete a human-AI collaboration task and record validation notes."),
+    type,
+    duration: String(record.duration || "3-5 days"),
+    resources: asStringArray(record.resources, []),
+  };
+}
+
+function normalizeStage(value: unknown, fallbackStage: 30 | 60 | 90): StagePlan {
+  const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  const numericStage = Number(record.stage || record.day || fallbackStage);
+  const stage = numericStage === 30 || numericStage === 60 || numericStage === 90 ? numericStage : fallbackStage;
+  const fallbackTitle = stage === 30 ? "Day 30" : stage === 60 ? "Day 60" : "Day 90";
+  const tasks = Array.isArray(record.tasks) ? record.tasks : [];
+  const aiTools = Array.isArray(record.aiTools) ? record.aiTools : Array.isArray(record.ai_tools) ? record.ai_tools : [];
+  const deliverables = Array.isArray(record.deliverables) ? record.deliverables : [];
+  const mentorQuestions = Array.isArray(record.mentorCheckQuestions)
+    ? record.mentorCheckQuestions
+    : Array.isArray(record.mentor_check_questions)
+    ? record.mentor_check_questions
+    : [];
+
+  return {
+    stage,
+    title: String(record.title || fallbackTitle),
+    subtitle: String(record.subtitle || `Day ${stage === 30 ? "1-30" : stage === 60 ? "31-60" : "61-90"}`),
+    positioning: String(record.positioning || "Build business understanding, AI workflow, and mentor collaboration rhythm."),
+    objective: String(record.objective || record.goal || "Deliver an assessable human-AI collaboration outcome."),
+    learningContent: asStringArray(record.learningContent || record.learning_content, [
+      "Understand business goals, player experience indicators, and role-specific delivery boundaries.",
+      "Learn human-AI task splitting, fact checking, and output traceability.",
+      "Build reusable prompt templates and review checklists.",
+    ]),
+    practiceTasks: asStringArray(record.practiceTasks || record.practice_tasks, [
+      "Complete one AI-assisted analysis with manual validation.",
+      "Submit a staged deliverable and retrospective notes to the mentor.",
+      "Turn reusable methods into a template.",
+    ]),
+    tasks: (tasks.length ? tasks : [{}, {}, {}]).map((task, index) => normalizeTask(task, stage, index)),
+    aiTools: (aiTools.length ? aiTools : [{ name: "LLM" }, { name: "Role workflow tool" }, { name: "Evaluation tool" }]).map((tool, index) => {
+      if (typeof tool === "string" && tool.trim()) {
+        return {
+          name: tool.trim(),
+          description: "A human-AI collaboration tool for role-specific work.",
+          useCase: "Support analysis, creation, validation, or retrospective work.",
+          difficulty: index === 0 ? "basic" : index === 1 ? "intermediate" : "advanced",
+        };
+      }
+
+      const item = tool && typeof tool === "object" ? (tool as Record<string, unknown>) : {};
+      const difficulty =
+        item.difficulty === "basic" || item.difficulty === "intermediate" || item.difficulty === "advanced"
+          ? item.difficulty
+          : index === 0
+          ? "basic"
+          : index === 1
+          ? "intermediate"
+          : "advanced";
+      return {
+        name: String(item.name || `AI tool ${index + 1}`),
+        description: String(item.description || "A human-AI collaboration tool for role-specific work."),
+        useCase: String(item.useCase || item.use_case || "Support analysis, creation, validation, or retrospective work."),
+        difficulty,
+      };
+    }),
+    deliverables: (deliverables.length ? deliverables : [{}, {}, {}]).map((deliverable, index) => {
+      if (typeof deliverable === "string" && deliverable.trim()) {
+        return {
+          name: deliverable.trim(),
+          description: "Include business judgment, AI usage trace, manual validation, and next-step suggestions.",
+          format: "Structured document",
+        };
+      }
+
+      const item = deliverable && typeof deliverable === "object" ? (deliverable as Record<string, unknown>) : {};
+      return {
+        name: String(item.name || `Deliverable ${index + 1}`),
+        description: String(item.description || "Include business judgment, AI usage trace, manual validation, and next-step suggestions."),
+        format: String(item.format || "Structured document"),
+      };
+    }),
+    evaluationCriteria: asStringArray(record.evaluationCriteria || record.evaluation_criteria, [
+      "Business fit: the output addresses a real game project objective.",
+      "AI collaboration quality: the human-AI split and verification method are clear.",
+      "Delivery completeness: assessable materials are submitted on time.",
+      "Reusability: the method or template can be reused by mentors for the next newcomer.",
+    ]),
+    mentorCheckQuestions: (mentorQuestions.length ? mentorQuestions : [{}, {}, {}]).map((question, index) => {
+      if (typeof question === "string" && question.trim()) {
+        return {
+          id: `ai-stage-${stage}-question-${index + 1}`,
+          category: index === 0 ? "Business understanding" : index === 1 ? "Human-AI collaboration" : "Delivery review",
+          question: question.trim(),
+        };
+      }
+
+      const item = question && typeof question === "object" ? (question as Record<string, unknown>) : {};
+      return {
+        id: String(item.id || `ai-stage-${stage}-question-${index + 1}`),
+        category: String(item.category || (index === 0 ? "Business understanding" : index === 1 ? "Human-AI collaboration" : "Delivery review")),
+        question: String(item.question || "What is the most important human-AI collaboration output in this stage, and how did you verify it?"),
+      };
+    }),
+  };
+}
+
+function normalizePlan(value: unknown): StagePlan[] | null {
+  const planArray = findPlanArray(value);
+  if (!planArray || planArray.length === 0) return null;
+
+  const fallbacks: Array<30 | 60 | 90> = [30, 60, 90];
+  const normalized = planArray.slice(0, 3).map((stage, index) => normalizeStage(stage, fallbacks[index] || 90));
+  const existingStages = new Set(normalized.map((stage) => stage.stage));
+  for (const fallback of fallbacks) {
+    if (!existingStages.has(fallback)) normalized.push(normalizeStage({}, fallback));
+  }
+
+  return normalized.sort((a, b) => a.stage - b.stage).slice(0, 3);
 }
 
 export function safeParseAIJson(rawText: string): { plan?: StagePlan[] } | null {
   const candidates = [
     rawText,
     rawText.match(/```(?:json)?\s*([\s\S]*?)```/)?.[1],
-    rawText.match(/\{[\s\S]*\}/)?.[0],
+    extractBalancedJsonObject(rawText),
   ].filter(Boolean) as string[];
 
   for (const candidate of candidates) {
-    const normalized = candidate.trim().replace(/^\uFEFF/, "");
-    const variants = [
-      normalized,
-      normalized.replace(/,(\s*[}\]])/g, "$1"),
-    ];
-
-    for (const variant of variants) {
-      try {
-        const parsed = JSON.parse(variant);
-        if (hasUsablePlan(parsed)) return parsed;
-      } catch {
-        // Try the next variant.
-      }
-    }
+    const parsed = parseJsonCandidate(candidate);
+    const plan = normalizePlan(parsed);
+    if (plan?.length) return { plan };
   }
 
   return null;
@@ -89,7 +314,7 @@ export function safeParseAIJson(rawText: string): { plan?: StagePlan[] } | null 
 async function callTokenHubAPI(profile: NewcomerProfile): Promise<StagePlan[]> {
   const apiKey = getApiKey();
   if (!apiKey) {
-    throw new Error("API Key 未配置，已使用本地 Demo 数据兜底。");
+    throw new Error("API key is not configured; local demo data is used.");
   }
 
   const systemPrompt = buildSystemPrompt();
@@ -114,20 +339,20 @@ async function callTokenHubAPI(profile: NewcomerProfile): Promise<StagePlan[]> {
           { role: "user", content: userPrompt },
         ],
         stream: false,
-        temperature: 0.35,
-        max_tokens: 4096,
+        temperature: 0.2,
+        max_tokens: AI_MAX_TOKENS,
       }),
     });
 
     if (!response.ok) {
-      const errorText = await response.text().catch(() => "无法读取错误详情");
-      throw new Error(`API 返回 ${response.status}: ${errorText.slice(0, 120)}`);
+      const errorText = await response.text().catch(() => "Unable to read error details");
+      throw new Error(`API returned ${response.status}: ${errorText.slice(0, 120)}`);
     }
 
     const data = await response.json();
     const content: string = data.choices?.[0]?.message?.content || "";
     if (!content.trim()) {
-      throw new Error("AI 返回空内容");
+      throw new Error("AI returned empty content");
     }
 
     const parsed = safeParseAIJson(content);
@@ -135,11 +360,12 @@ async function callTokenHubAPI(profile: NewcomerProfile): Promise<StagePlan[]> {
       return parsed.plan;
     }
 
-    throw new Error("AI 返回内容无法解析为成长路径 JSON");
+    console.warn("[AI] Unparseable response preview:", content.slice(0, 500));
+    throw new Error("AI response could not be parsed as growth path JSON");
   } catch (error) {
     const err = error as Error;
     if (err.name === "AbortError") {
-      throw new Error(`AI 请求超过 ${AI_TIMEOUT_MS / 1000} 秒，已使用本地 Demo 数据兜底。`);
+      throw new Error(`AI request exceeded ${AI_TIMEOUT_MS / 1000} seconds; local demo data is used.`);
     }
     throw error;
   } finally {
@@ -180,7 +406,7 @@ export async function generateGrowthPath(profile: NewcomerProfile): Promise<Grow
     return {
       ...mockPathFor(profile),
       source: "ai",
-      errorMessage: `AI 生成失败：${errMsg}`,
+      errorMessage: `AI generation failed: ${errMsg}`,
     };
   }
 }
